@@ -6,7 +6,7 @@ from app.config import settings
 
 # app.db가 엔진을 만들기 전에 테스트 전용 DB로 바꾼다.
 settings.database_url = (
-    make_url(settings.database_url)
+    make_url(os.environ.get("TEST_DATABASE_URL", settings.database_url))
     .set(database=os.environ.get("TEST_DB", "cosmos_test"))
     .render_as_string(hide_password=False)
 )
@@ -14,7 +14,7 @@ settings.database_url = (
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app import models, security  # noqa: E402
+from app import models  # noqa: E402
 from app.db import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 
@@ -29,10 +29,10 @@ def schema():
 @pytest.fixture
 def client():
     with SessionLocal() as db:
+        db.query(models.UnlockAttempt).delete()
         db.query(models.Section).delete()
         db.query(models.Planet).delete()
         db.commit()
-    security.unlock_limiter._attempts.clear()
     return TestClient(app)
 
 

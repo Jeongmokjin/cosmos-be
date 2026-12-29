@@ -28,6 +28,8 @@ def upgrade() -> None:
         sa.Column("updated_at", sa.DateTime(), server_default=sa.text("now()"), nullable=False),
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("name_key"),
+        # TiDB에서 번호가 1씩 늘어나게 한다. MySQL에서는 주석으로 무시된다.
+        mysql_engine="InnoDB /*T![auto_id_cache] AUTO_ID_CACHE 1 */",
     )
     op.create_table(
         "sections",

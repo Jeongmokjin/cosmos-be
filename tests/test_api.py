@@ -2,11 +2,11 @@ import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 
 from app import security
 from app.db import SessionLocal
-from app.models import Section
+from app.models import Section, UnlockAttempt
 
 
 def create(client, payload, **changes):
@@ -146,3 +146,25 @@ def test_list_pages_through_every_planet_once(client, payload):
         seen += [p["name"] for p in page["items"]]
         cursor = page["next_cursor"]
     assert seen == names
+
+
+def test_limit_ends_after_a_minute_and_success_clears_it(client, payload):
+    create(client, payload)
+    url = "/api/planets/목진-1/unlock"
+    for _ in range(6):
+        last = client.post(url, json={"password": "wrong-pw"})
+    assert last.status_code == 429
+    assert client.post(url, json={"password": "secret-pw"}).status_code == 429
+    with SessionLocal() as db:
+        db.execute(text("UPDATE unlock_attempts SET window_start = NOW() - INTERVAL 61 SECOND"))
+        db.commit()
+    assert client.post(url, json={"password": "secret-pw"}).status_code == 200
+    with SessionLocal() as db:
+        assert db.scalar(select(func.count()).select_from(UnlockAttempt)) == 0
+
+
+def test_planet_ids_increase_by_one(client, payload):
+    """은하 위치가 번호로 정해지므로 번호가 크게 건너뛰면 행성이 멀리 떨어진다."""
+    ids = [create(client, payload, name=f"별{i}").json()["planet"]["id"] for i in range(4)]
+    assert ids == list(range(ids[0], ids[0] + 4))
+    assert ids[0] < 1000

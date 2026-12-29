@@ -9,6 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from . import naming, schemas, security
+from .config import settings
 from .db import get_db
 from .models import Planet, Section
 
@@ -111,14 +112,21 @@ def read_planet(planet: Found):
     return planet
 
 
+def client_address(request: Request) -> str:
+    # Vercel이 직접 채우는 헤더라 접속자가 꾸며 낼 수 없다. 로컬에서는 연결 주소를 쓴다.
+    forwarded = request.headers.get("x-vercel-forwarded-for") if settings.on_vercel else None
+    host = request.client.host if request.client else ""
+    return (forwarded or host).split(",")[0].strip()[:64]
+
+
 @app.post("/api/planets/{name}/unlock", response_model=schemas.EditToken)
-def unlock_planet(planet: Found, body: schemas.UnlockBody, request: Request):
-    key = (planet.id, request.client.host if request.client else "")
-    if not security.unlock_limiter.try_acquire(key):
+def unlock_planet(planet: Found, body: schemas.UnlockBody, request: Request, db: Db):
+    client = client_address(request)
+    if not security.try_unlock(db, planet.id, client):
         raise HTTPException(429, "비밀번호를 여러 번 틀렸습니다. 1분 뒤에 다시 시도해 주세요.")
     if not security.password_matches(planet.password_hash, body.password):
         raise HTTPException(403, "비밀번호가 맞지 않습니다.")
-    security.unlock_limiter.reset(key)
+    security.forget_attempts(db, planet.id, client)
     return {"token": security.issue_edit_token(planet.id)}
 
 

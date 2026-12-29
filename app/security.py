@@ -1,12 +1,13 @@
-import threading
-import time
 from datetime import UTC, datetime, timedelta
 
 import jwt
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
+from sqlalchemy import delete, select, text
+from sqlalchemy.orm import Session
 
 from .config import settings
+from .models import UnlockAttempt
 
 _hasher = PasswordHasher()
 
@@ -42,33 +43,38 @@ def token_allows(token: str, planet_id: int) -> bool:
     return claims["sub"] == str(planet_id)
 
 
-class AttemptLimiter:
-    """(행성, IP)별 비밀번호 실패 횟수 제한.
+ATTEMPT_LIMIT = 5
 
-    메모리에만 저장하므로 서버 프로세스를 여러 개 띄우면 Redis 같은 공유 저장소가 필요하다.
-    """
-
-    def __init__(self, limit: int = 5, window: float = 60, max_keys: int = 10_000):
-        self.limit, self.window, self.max_keys = limit, window, max_keys
-        self._attempts: dict[tuple, list[float]] = {}
-        self._lock = threading.Lock()
-
-    def try_acquire(self, key: tuple) -> bool:
-        """해시 검증 전에 횟수를 먼저 차감해 동시 요청으로 제한을 넘지 못하게 한다."""
-        now = time.monotonic()
-        with self._lock:
-            recent = [t for t in self._attempts.get(key, []) if now - t < self.window]
-            if len(recent) >= self.limit:
-                self._attempts[key] = recent
-                return False
-            if key not in self._attempts and len(self._attempts) >= self.max_keys:
-                self._attempts.pop(next(iter(self._attempts)))
-            self._attempts[key] = [*recent, now]
-            return True
-
-    def reset(self, key: tuple) -> None:
-        with self._lock:
-            self._attempts.pop(key, None)
+# MySQL은 왼쪽부터 대입하므로, 이전 window_start를 읽는 count를 먼저 계산해야 한다.
+_count_attempt = text("""
+    INSERT INTO unlock_attempts (planet_id, client, count, window_start)
+    VALUES (:planet_id, :client, 1, NOW())
+    ON DUPLICATE KEY UPDATE
+        count = IF(window_start < NOW() - INTERVAL 1 MINUTE, 1, count + 1),
+        window_start = IF(window_start < NOW() - INTERVAL 1 MINUTE, NOW(), window_start)
+""")
+_forget_old = text(
+    "DELETE FROM unlock_attempts WHERE window_start < NOW() - INTERVAL 1 DAY LIMIT 50"
+)
 
 
-unlock_limiter = AttemptLimiter()
+def try_unlock(db: Session, planet_id: int, client: str) -> bool:
+    """해시 검증 전에 횟수를 먼저 차감해 동시 요청으로 제한을 넘지 못하게 한다."""
+    db.execute(_count_attempt, {"planet_id": planet_id, "client": client})
+    count = db.scalar(
+        select(UnlockAttempt.count).where(
+            UnlockAttempt.planet_id == planet_id, UnlockAttempt.client == client
+        )
+    )
+    db.commit()
+    return count <= ATTEMPT_LIMIT
+
+
+def forget_attempts(db: Session, planet_id: int, client: str) -> None:
+    db.execute(
+        delete(UnlockAttempt).where(
+            UnlockAttempt.planet_id == planet_id, UnlockAttempt.client == client
+        )
+    )
+    db.execute(_forget_old)
+    db.commit()
