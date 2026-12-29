@@ -1,0 +1,23 @@
+name: cosmos
+services:
+  db:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: cosmos
+      MYSQL_USER: cosmos
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?.env 파일이 필요합니다}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?.env 파일이 필요합니다}
+    command: --character-set-server=utf8mb4
+    ports:
+      - "127.0.0.1:${MYSQL_PORT:-3307}:3306"
+    volumes:
+      - db-data:/var/lib/mysql
+      - ./docker/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysql -h127.0.0.1 -ucosmos -p$$MYSQL_PASSWORD -e 'select 1' cosmos"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+volumes:
+  db-data:
