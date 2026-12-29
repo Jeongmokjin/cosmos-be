@@ -2,6 +2,8 @@
 
 나를 소개하는 행성을 만들어 우주에 띄우는 웹 서비스 **cosmos**의 API 서버입니다. 화면은 [cosmos-fe](https://github.com/Jeongmokjin/cosmos-fe)에 있습니다.
 
+**서비스 주소**: https://cosmos-planet.vercel.app
+
 ## 주요 기능
 
 - **행성 관리**: 행성의 모습과 자기소개를 만들고, 보고, 고치고, 지웁니다.
@@ -92,3 +94,17 @@ docker compose up -d --wait
 ```
 
 테스트는 `.venv\Scripts\python -m pytest`로 실행하며, 개발 DB와 분리된 `cosmos_test`를 사용합니다.
+
+## 배포
+
+Vercel(도쿄 리전)에서 실행하고, MySQL과 호환되는 TiDB Cloud에 저장합니다. 화면 주소의 `/api` 요청이 이 서버로 전달됩니다.
+
+| 환경 변수 | 설명 |
+| --- | --- |
+| `DATABASE_URL` | DB 접속 주소 |
+| `DATABASE_TLS` | 외부 DB에 TLS로 접속하려면 `true` |
+| `SECRET_KEY` | 편집 토큰 서명 키 (32자 이상) |
+
+```powershell
+vercel deploy --prod
+```
